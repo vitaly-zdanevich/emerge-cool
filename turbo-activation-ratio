@@ -1,0 +1,68 @@
+#!/usr/bin/python3 -I
+# turbo-activation-ratio: sets the turbo activation ratio (MSR 0x64C) of an Intel CPU to its nominal ratio minus one,
+# the value the kernel's intel_pstate driver expects, when the BIOS set it lower and did not lock it.
+#
+# Clock requests at or above this ratio count as turbo requests. Some BIOSes set it to the ratio of a lower
+# configurable TDP level, while the CPU runs its nominal level. The BIOS of a ThinkPad T430 with an i7-3940XM sets 20,
+# the 2.0 GHz ratio of the 45 W level, while the CPU runs its 3.0 GHz level. With turbo disabled, the CPU then answers
+# every request from 2.0 GHz up with 3.0 GHz at full voltage: scaling_max_freq, and so emerge-cool, has no effect.
+#
+# Runs once at boot from the OpenRC service or the systemd unit, and after resume from the sleep hook.
+#
+# https://github.com/vitaly-zdanevich/emerge-cool
+import errno
+import glob
+import os
+import struct
+import sys
+
+MSR_DIR = '/dev/cpu'
+CONFIG_TDP_NOMINAL = 0x648
+TURBO_ACTIVATION_RATIO = 0x64C
+LOCKED = 1 << 31
+
+
+def rdmsr(cpu, register):
+    fd = os.open(f'{MSR_DIR}/{cpu}/msr', os.O_RDONLY)
+    try:
+        data = os.pread(fd, 8, register)
+    finally:
+        os.close(fd)
+    if len(data) != 8:
+        raise OSError(errno.EIO, os.strerror(errno.EIO))
+    return struct.unpack('<Q', data)[0]
+
+
+def wrmsr(cpu, register, value):
+    fd = os.open(f'{MSR_DIR}/{cpu}/msr', os.O_WRONLY)
+    try:
+        os.pwrite(fd, struct.pack('<Q', value), register)
+    finally:
+        os.close(fd)
+
+
+def main():
+    cpus = sorted(int(path.split('/')[-2]) for path in glob.glob(f'{MSR_DIR}/[0-9]*/msr'))
+    if not cpus:
+        sys.exit(f'turbo-activation-ratio: no {MSR_DIR}/*/msr: is CONFIG_X86_MSR enabled, or the msr module loaded?')
+    try:
+        ratio = (rdmsr(cpus[0], CONFIG_TDP_NOMINAL) & 0xFF) - 1
+    except OSError as e:
+        sys.exit(f'turbo-activation-ratio: cannot read the nominal ratio (MSR {CONFIG_TDP_NOMINAL:#x}): {e}')
+    if ratio < 1:
+        return
+
+    changed = []
+    for cpu in cpus:
+        tar = rdmsr(cpu, TURBO_ACTIVATION_RATIO)
+        if (tar & 0xFF) >= ratio:
+            continue
+        if tar & LOCKED:
+            sys.exit(f'turbo-activation-ratio: locked by the BIOS at {tar & 0xFF}')
+        wrmsr(cpu, TURBO_ACTIVATION_RATIO, (tar & ~0xFF) | ratio)
+        changed.append(f'{cpu}: {tar & 0xFF}')
+    if changed:
+        print(f'turbo-activation-ratio: set to {ratio} on CPU {", ".join(changed)}')
+
+
+main()

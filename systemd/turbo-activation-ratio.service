@@ -1,0 +1,12 @@
+[Unit]
+Description=Set the turbo activation ratio of the CPU, so it honours lower clock requests
+Documentation=https://github.com/vitaly-zdanevich/emerge-cool
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStartPre=-modprobe -q msr
+ExecStart=/usr/sbin/turbo-activation-ratio
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,12 @@
+#!/bin/sh
+# elogind and systemd run this before suspend (pre) and after resume (post).
+# The BIOS may reset the turbo activation ratio on resume: set it again, but only where the boot service is enabled.
+[ "$1" = post ] || exit 0
+
+if command -v systemctl > /dev/null 2>&1 && systemctl -q is-active turbo-activation-ratio.service 2> /dev/null; then
+	exec /usr/sbin/turbo-activation-ratio
+fi
+if command -v rc-service > /dev/null 2>&1 && rc-service -q turbo-activation-ratio status 2> /dev/null; then
+	exec /usr/sbin/turbo-activation-ratio
+fi
+exit 0

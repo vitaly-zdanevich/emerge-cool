@@ -1,0 +1,14 @@
+#!/sbin/openrc-run
+# shellcheck shell=sh
+# Sets the turbo activation ratio once at boot, see /usr/sbin/turbo-activation-ratio.
+# Enable with: rc-update add turbo-activation-ratio boot
+
+# shellcheck disable=SC2034
+description='Set the turbo activation ratio of the CPU, so it honours lower clock requests'
+
+start() {
+	ebegin 'Setting the turbo activation ratio'
+	[ -e /dev/cpu/0/msr ] || modprobe -q msr
+	/usr/sbin/turbo-activation-ratio
+	eend $?
+}

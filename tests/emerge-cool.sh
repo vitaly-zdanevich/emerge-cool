@@ -1,6 +1,6 @@
 #!/bin/bash
 # Tests for emerge-cool: runs it against a fake cpufreq sysfs, as fake root in a user namespace, with a stub emerge.
-# Usage, as a regular user: tests/test.sh
+# Usage, as a regular user: tests/emerge-cool.sh
 set -u
 
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)

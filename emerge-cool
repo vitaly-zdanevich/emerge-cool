@@ -1,0 +1,59 @@
+#!/bin/bash
+# emerge-cool: run emerge on all CPU cores, but with a lower CPU clock cap,
+# so a laptop does not overheat during long builds.
+#
+# Usage: emerge-cool [emerge arguments]
+# Example: emerge-cool --ask --update --deep --newuse @world
+#
+# The cap is EMERGE_COOL_MAX_MHZ: the environment wins over /etc/emerge-cool.conf.
+#
+# https://github.com/vitaly-zdanevich/emerge-cool
+set -u
+
+conf=/etc/emerge-cool.conf
+lock=/run/emerge-cool.lock
+cpufreq=/sys/devices/system/cpu/cpufreq
+
+die() {
+	echo "emerge-cool: $*" >&2
+	exit 1
+}
+
+env_mhz=${EMERGE_COOL_MAX_MHZ:-}
+if [[ -r ${conf} ]]; then
+	# shellcheck source=/dev/null
+	. "${conf}"
+fi
+max_mhz=${env_mhz:-${EMERGE_COOL_MAX_MHZ:-2200}}
+[[ ${max_mhz} =~ ^[1-9][0-9]*$ ]] || die "EMERGE_COOL_MAX_MHZ must be a number of MHz, got '${max_mhz}'"
+
+[[ ${EUID} -eq 0 ]] || die 'must run as root, to change the CPU clock limits'
+
+# A second instance would save the first one's cap as the original limit and restore it at exit.
+exec 9> "${lock}" || die "cannot open ${lock}"
+flock -n 9 || die 'another emerge-cool is already running'
+
+shopt -s nullglob
+policies=("${cpufreq}"/policy*)
+shopt -u nullglob
+(( ${#policies[@]} )) || die "no cpufreq policies in ${cpufreq}: is CONFIG_CPU_FREQ enabled?"
+
+saved=()
+for p in "${policies[@]}"; do
+	khz=$(< "${p}/scaling_max_freq") || die "cannot read ${p}/scaling_max_freq"
+	saved+=("${khz}")
+done
+
+restore() {
+	local i
+	for i in "${!policies[@]}"; do
+		echo "${saved[i]}" > "${policies[i]}/scaling_max_freq"
+	done
+}
+trap restore EXIT
+
+for p in "${policies[@]}"; do
+	echo $(( max_mhz * 1000 )) > "${p}/scaling_max_freq" || die "cannot write ${p}/scaling_max_freq"
+done
+
+emerge "$@"
